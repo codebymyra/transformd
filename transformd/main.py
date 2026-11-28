@@ -13,6 +13,7 @@ from transformd import features
 from transformd import configure
 import sys
 from isee_framework.main import Thread
+import time
 
 
 #user-defined variables
@@ -36,6 +37,9 @@ def main(settings):
     for top, traj in traj_list:
         #print(f'Loading {top} and {traj}')
         features_to_run = utilities.get_features_for_traj(traj, traj_log) #list
+        if features_to_run == []:
+            print(f'No features found for {traj}. Likely, they have already been calculated.')
+            continue
         print(f'Running the following features for {traj}: {features_to_run}', flush=True)
         loaded = mdengine.load_trajectory(isee_working_dir, traj, top, stride=settings.stride, mask=settings.mask)
         if loaded is None:
@@ -52,12 +56,13 @@ def main(settings):
         seq_db.load_pickle() #assigns dict to seq_db?
         #load feature dictionary to update
         feature_db = featurizer.ByFeatureDatabase(settings.feature_data_directory)
-        #todo: implement array database
+        #TODO: implement array database
 
         #calculate missing features
         #instantiate md feature calculator object
         md_calculator = features.MDFeatureCalculator()
         for feat_name in features_to_run:
+            start = time.perf_counter()
             feature_arr = getattr(md_calculator, feat_name)(loaded)
             #update sequence database, feature dictionary, and added_feature list
             seq_db.add_data(seq, feat_name, feature_arr) #nested dictionary: {seq1: {feat1: [], feat2: []}, seq2: {feat1: [], feat2: []}}
@@ -66,6 +71,9 @@ def main(settings):
             feature_db.add_individual_feature_data(feat_name, seq, feature_agg_arr) #from featurizer. saves individual feeature data files
             #added_features.append(feat_name) #todo: delete this later as it is redundant
             utilities.update_log_for_traj(traj, settings.log_directory, [feat_name])
+            #TODO: how to add a timestamp to trajectory log? So I know if my features are up to date or not? 
+            end = time.perf_counter()
+            print(f'Elapsed time for {feat_name}: {end - start:.6f} seconds', flush=True)
 
     return f'Feature extraction completed.' #Exit Message. change when adding additional steps
 
