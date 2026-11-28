@@ -18,8 +18,8 @@
     (n_frames,) -> (1,)
     (n_res,) -> (n_res,)
 """
-#Todo: note. previously I performed time-averaging after returning raw data.
-#Todo: This was so that I could save raw data if desired.
+#TODO: note. previously I performed time-averaging after returning raw data.
+#TODO: This was so that I could save raw data if desired.
 #However, implementation was tricky, so I have switched to using time-average data for now.
 
 import mdtraj as md
@@ -58,14 +58,13 @@ FEATURES = {
     'hbond_ks': 4,
     'hbond_bh': 5,
     'residue_contacts': 6,
-    'res_rmsd': 7,
-    'res_cos_psi': 8,
-    'res_sin_psi': 9,
-    'res_cos_phi': 10,
-    'res_sin_phi': 11,
-    'res_cos_chi1': 12,
-    'res_sin_chi1': 13,
-    'rg': 14 #this might change since it is by-protein rather than by-residue
+    'res_cos_psi': 7,
+    'res_sin_psi': 8,
+    'res_cos_phi': 9,
+    'res_sin_phi': 10,
+    'res_cos_chi1': 11,
+    'res_sin_chi1': 12,
+    'rg': 13 #this might change since it is by-protein rather than by-residue
 }
 #Registered methods
 
@@ -177,6 +176,16 @@ class MDFeatureCalculator(object):
 
         return by_res_hbond_bh / n_res # (n_res,)
 
+    def residue_neighbors(self, traj, cutoff=0.6, query_indices='protein'):
+        '''
+        Compute average number of residues in contact with a given residue, over all frames
+        E.g. how many other residues come into contact with residue 5 
+        Within a given cutoff. 
+        Currently, only protein atoms are considered. 
+        '''
+        pass 
+
+
 
 
     def residue_contacts(self, traj, cutoff=0.6, scheme='ca'):
@@ -211,26 +220,6 @@ class MDFeatureCalculator(object):
             contact_count[active_frames, res2] += 1
 
         return np.mean(contact_count, axis=0) / n_res # n_frames, n_residues
-
-    def res_rmsd(self, traj):
-        '''
-        Compute RMSD of each residue in each frame compared to the first frame
-        Returns numpy ndarray of shape (n_frames, n_res)
-        '''
-        superpose_traj = traj.superpose(traj, 0)
-
-        n_frames = superpose_traj.n_frames
-        n_res = superpose_traj.n_residues
-        res_rmsds = np.zeros((n_frames, n_res))
-
-        for i in range(n_res):
-            atom_indices = superpose_traj.topology.select(f'resid {i} and not element H')
-            if len(atom_indices) == 0:
-                continue
-
-            res_rmsds[:, i] = md.rmsd(superpose_traj, superpose_traj, frame=0, atom_indices=atom_indices)
-
-        return np.mean(res_rmsds, axis=0) #(n_frames, n_res)
 
     def res_cos_psi(self, traj):
         '''
