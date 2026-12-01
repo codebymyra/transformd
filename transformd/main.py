@@ -48,6 +48,13 @@ def main(settings):
         #print(loaded)
         seq, n_frames, n_res = features.get_traj_info(loaded)
         #print(f'Seq: {seq}, n_frames: {n_frames}, n_res: {n_res}')
+        #TODO: assert the number of frames and residues based on user input? At least n_res by sequence length
+        if n_frames == 0: 
+            print(f'Error with loaded trajectory: {n_frames} found. Skipping.')
+            continue
+        if n_res == 0:
+            print(f'Error with loaded trajectory: {n_res} residues. Skipping')
+            continue
 
         #initialize features to add to log
         added_features = []
