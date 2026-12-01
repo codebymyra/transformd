@@ -83,8 +83,10 @@ class MDFeatureCalculator(object):
         Returns ndarray (n_residues,) with each RMSF of the alpha carbon of each residue.
         '''
         ca_indices = traj.topology.select('protein and name CA')
-        traj_align = md.Trajectory.superpose(traj, traj, frame=0, atom_indices=ca_indices)
-        ca_rmsf = md.rmsf(traj_align, traj_align, frame=0, atom_indices=ca_indices)
+        traj_ca = traj.atom_slice(ca_indices)
+        traj_ca.superpose(traj_ca, frame=0)
+        #traj_align = md.Trajectory.superpose(traj, traj, frame=0, atom_indices=ca_indices)
+        ca_rmsf = md.rmsf(traj_ca, traj_ca, frame=0)
         return ca_rmsf #(n_res,)
 
 
