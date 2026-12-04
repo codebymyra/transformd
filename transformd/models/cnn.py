@@ -15,6 +15,11 @@ from torch.utils.data import random_split, Dataset, DataLoader
 import torch.nn as nn
 import torch.optim as optim 
 from pathlib import Path
+import datetime
+import glob 
+import re 
+import json
+import matplotlib.pyplot as plt
 from transformd.models import sequence_featurizer
 from transformd import factory
 #from . import sequence_featurizer #need to do this for test package. How to do relative file paths? 
@@ -24,6 +29,7 @@ import ray
 from ray import tune
 from ray.tune import Checkpoint
 from ray.tune.schedulers import ASHAScheduler
+
 
 
 #get_datasets (train, test, val)
@@ -72,38 +78,7 @@ class CNNDataset(Dataset):
 #print(test_cnn.__getitem__(0))
 
 
-def load_file(filepath: str):
-   '''
-   Load data file.
-   Supports pickle and numpy objects saved with .pkl or .npy file extensions.
-   Example of a data file name (by-residue): 'rmsf_ca_100.pkl'
 
-   Parameters
-   ---
-   filepath (str):
-      Location of the data file
-
-   Returns
-   ---
-   data: dict or np array
-      Returns data in the form of a dictionary, or a numpy array, depending on the input
-   file.stem: str
-      Here, this is the stem of the file, which is the equivalent of the feature name e.g. rmsf_ca_100
-   '''
-   file = Path(filepath)
-   if file.exists():
-      if filepath.endswith('.pkl'):
-         with open(file, 'rb') as f:
-            data = pickle.load(f)
-      elif filepath.endswith('.npy'):
-         data = np.load(file)
-      else:
-         print(f'File extension not recognized as .pkl or .npy: {file}', flush=True)
-         return None
-      return data
-   else:
-      print(f'No file found at {filepath}')
-      return None
 
 
 def shuffle_and_split(data: dict, featurize: str, val_split: int, test_split: int, seed: int):
@@ -275,6 +250,26 @@ class ConfigurableCNN(nn.Module):
 #optimizer = torch.optim.Adam(model.parameters(), lr=0.01) #want to test multiple learning rates 
 #loss = nn.MSELoss()
 
+class EarlyStopper:
+   '''
+   Implement early stopping during training
+   '''
+   def __init__(self, patience=1, min_delta=0):
+      self.patience = patience
+      self.min_delta = min_delta
+      self.counter = 0
+      self.min_validation_loss = float('inf')
+
+   def early_stop(self, validation_loss):
+      if validation_loss < self.min_validation_loss:
+         self.min_validation_loss = validation_loss
+         self.counter=0
+      elif validation_loss > (self.min_validation_loss + self.min_delta):
+         self.counter += 1
+         if self.counter >= self.patience:
+            return True
+      return False
+
 def train_one_epoch(dataloader, model, optimizer, loss_fn, DEVICE):
    '''
    Runs one single training epoch. 
@@ -330,11 +325,12 @@ def eval_model(dataloader, model, loss_fn, DEVICE):
 
 
 
-def train(train_ds, val_ds, batch_size, model, loss_fn, lr, epochs, save_path: str, DEVICE=None):
+def train(train_ds, val_ds, batch_size, model, loss_fn, lr, epochs, save_path: str, optimizer='Adam', patience=None, min_delta=0.0, DEVICE=None): #TODO: min_delta...should be adjusted per feature? Depending on label? 
    '''
    Load model and train.
    Calculate loss and readjust weights based on loss. 
    Uses the train_one_epoch and eval_model methods above. 
+   Impelements early stopping.
 
    Parameters
    ---
@@ -362,37 +358,77 @@ def train(train_ds, val_ds, batch_size, model, loss_fn, lr, epochs, save_path: s
    history: model.pt 
       Loadable pytorch model weights. These are weights from the lowest loss in training. 
    '''
+
    DEVICE = DEVICE or ("cuda" if torch.cuda.is_available() else "cpu")
    model = model.to(DEVICE)
 
    train_loader = DataLoader(train_ds, batch_size, shuffle=True)
-   val_loader = DataLoader(val_ds, batch_size, shuffle=True)
+   val_loader = DataLoader(val_ds, batch_size) #no shuffle for validation
 
    #initialize weights for LazyLinear before creating optimizer 
    #model.eval()
    #with torch.no_grad():
       #initial_weights, _ = next(iter(val_loader))
       #model(initial_weights.to(device))
+   
+   opt = getattr(torch.optim, optimizer) #returns optimizer
+   optim = opt(model.parameters(), lr=lr)
 
-   optimizer = torch.optim.Adam(model.parameters(), lr=lr) #hard code adam optimizer 
+   #optimizer = torch.optim.Adam(model.parameters(), lr=lr) #hard code adam optimizer 
 
    history = [] #keep track of training history 
    best_val = float("inf") #infinity to start with loss 
-   #todo: how to implement early stopping? 
+   #TODO: how to implement early stopping? 
+   early_stopper = EarlyStopper(patience, min_delta) if patience is not None else None 
    for epoch in range(epochs):
       print('Train loader:', type(train_loader))
-      train_loss = train_one_epoch(train_loader, model, optimizer, loss_fn, DEVICE)
+      train_loss = train_one_epoch(train_loader, model, optim, loss_fn, DEVICE)
       val_loss = eval_model(val_loader, model, loss_fn, DEVICE)
       history.append((train_loss, val_loss))
-
+   
       print(f'Epoch: {epoch + 1}')
       print(f'Training loss: {train_loss:.4f}, val loss: {val_loss:.4f}')
 
       if val_loss < best_val:
          best_val = val_loss
-         torch.save(model.state_dict(), save_path)
+         torch.save(model.state_dict(), save_path) #only save if the model improves 
 
+      if early_stopper is not None and early_stopper.early_stop(val_loss):
+               break
    return history 
+
+
+def build_CNN(config, in_channels, seq_len):
+   '''
+   Returns a CNN model architecture in line with ConfigurableCNN.
+   
+   Parameters
+   ---
+   config: dict
+      Variables to configure within the model
+   in_channels: int
+      Featurizer dimension
+   seq_len: int
+      Sequence length
+      
+   Returns
+   ---
+   model: ConfigureableCNN
+      An instance of a ConfigureableCNN model class to be passed into other functions, like train_tune.
+   '''
+   model = ConfigurableCNN(
+         in_channels=in_channels,
+         seq_len=seq_len,
+         num_layers=config['num_layers'],
+         num_filters=config['num_filters'],
+         kernel_size=config['kernel_size'],
+         dense_dim=config['dense_dim'],
+         dropout=config['dropout'],
+         filter_scaling=config['filter_scaling'],
+         pooling_type=config['pooling_type']
+      )
+   return model 
+
 
 #----Ray Tune Implementation----#
 def train_tune(config, train_ds, val_ds, in_channels, seq_len, loss_fn):
@@ -425,17 +461,18 @@ def train_tune(config, train_ds, val_ds, in_channels, seq_len, loss_fn):
    val_loader = DataLoader(val_ds, config['batch_size'], shuffle=True)
 
    #instantiate model
+   #TODO: can I move this outside so that I can have one tuning function with a variety of model architectures? 
    model = ConfigurableCNN(
-      in_channels=in_channels,
-      seq_len=seq_len,
-      num_layers=config['num_layers'],
-      num_filters=config['num_filters'],
-      kernel_size=config['kernel_size'],
-      dense_dim=config['dense_dim'],
-      dropout=config['dropout'],
-      filter_scaling=config['filter_scaling'],
-      pooling_type=config['pooling_type']
-   ).to(device)
+            in_channels=in_channels,
+            seq_len=seq_len,
+            num_layers=config['num_layers'],
+            num_filters=config['num_filters'],
+            kernel_size=config['kernel_size'],
+            dense_dim=config['dense_dim'],
+            dropout=config['dropout'],
+            filter_scaling=config['filter_scaling'],
+            pooling_type=config['pooling_type']
+         ).to(device)
 
    optimizer = torch.optim.Adam(model.parameters(), lr=config['lr'])
    loss_fn = loss_fn
@@ -503,19 +540,290 @@ def trainable(train_ds, val_ds, loss_fn, in_channels, seq_len, cpus=1, gpus_per_
          train_tune,
          train_ds = train_ds, val_ds = val_ds,
          loss_fn = loss_fn, 
-         in_channels = in_channels, seq_len = seq_len,
+         in_channels=in_channels, seq_len=seq_len,
       ),
       {"cpu": cpus, "gpu": gpus_per_trial},
    )
 
-   #save loss data for reporting 
-   #save best model
-   #record and save model parameters, including featurizer, data related to that, seq length?, data splits
+ 
+#======General utilities for model building, loading, etc.===========#
+
+def get_data_files(path):
+   '''
+   Returns all data files ending with .pkl or .npy that end in a number for now
+   e.g. hbond_wn_4.pkl 
+   but not, trajectory_log.pkl
+   Note: this will not work for by-protein features such as radius of gyration
+   #TODO: how to get to work for by-protein features such as radius of gyration? 
+   '''
+   directory = Path(path)
+   pattern = re.compile(r'\d+\.pkl$')
+
+   data_files = [f for f in directory.glob('*.pkl') if pattern.search(f.name)]
+   return data_files 
 
 
+def load_file(filepath: str):
+   '''
+   Load data file.
+   Supports pickle and numpy objects saved with .pkl or .npy file extensions.
+   Example of a data file name (by-residue): 'rmsf_ca_100.pkl'
+
+   Parameters
+   ---
+   filepath (str):
+      Location of the data file
+
+   Returns
+   ---
+   data: dict or np array
+      Returns data in the form of a dictionary, or a numpy array, depending on the input
+   file.stem: str
+      Here, this is the stem of the file, which is the equivalent of the feature name e.g. rmsf_ca_100
+   '''
+   file = Path(filepath)
+   if file.exists():
+      if filepath.endswith('.pkl'):
+         with open(file, 'rb') as f:
+            data = pickle.load(f)
+      elif filepath.endswith('.npy'):
+         data = np.load(file)
+      else:
+         print(f'File extension not recognized as .pkl or .npy: {file}', flush=True)
+         return None
+      return data
+   else:
+      print(f'No file found at {filepath}')
+      return None
+
+def save_model(model, outdir, name, metadata):
+    '''
+    Saves model weights, hyperparameters, and metadata. 
+    Will skip saving a file if it already exists (no overwrite). 
+    
+    Parameters
+    ---
+    model: Torch model.pt
+        trained model weights. 
+    outdir: str
+        Directory where models are stored 
+    name: str
+        Feature name for models/metadata, e.g. feature1
+    metadata: dict
+        Any additional data, such as sequence featurizer used, sequence length, hyperparametres, the checkpoint location it was built from 
+    
+    Returns
+    ---
+    model
+        <stem>.pt with model hyperparameters and weights
+    json
+        Saves <stem>.json file with 
+    model_dict: dict
+        Saves out a dictionary with keys: 'state_dict' and 'metadata'
+    '''
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    model_path = outdir / f'{name}.pt'
+    meta_path = outdir / f'{name}.json'
+
+    if model_path.exists() and meta_path.exists():
+       print(f'Skipping save: {name} already exists in {outdir}')
+       return None
+    
+    metadata = {**metadata, 'date': datetime.datetime.now().isoformat()}
+    torch.save(model.state_dict(), model_path)
+    (meta_path).write_text(json.dumps(metadata, indent=2, default=str))
+
+def load_metadata(outdir, name):
+    '''
+    Loads metadata json file
    
+    Parameters
+    ---
+    outdir: strs
+        Directory for stored metadata
+    name: str
+        Feature/file name 
+    
+    Returns
+    ---
+    metadata: dict
+
+    '''
+    file = Path(outdir) / f'{name}.json'
+    metadata = json.loads(file.read_text())
+    return metadata
+
+def load_model(outdir, name, build_model):
+   '''
+   Loads previously trained and saved model.
+   Includes hyperparameters and model weights.
+   
+   Parameters 
+   ---
+   outdir: str
+      Directory where the model checkpoint is stored. 
+   name: str
+      Feature or model name.
+   build_model: str
+      A wrapper for building a model architecture, e.g. build_CNN.
+      Takes in config dict, input_channels (seq featurization length), and seq_len (sequence length).
+      The latter two are taken from the metadata.
+   
+   Returns
+   ---
+   model
+      Saved pre-trained model
+   metadata
+      Metadata around the model training 
+   '''
+   metadata = load_metadata(outdir, name)
+   model = build_model(in_channels=metadata['in_channels'], seq_len=metadata['seq_len'], **metadata['hp'])
+   
+   state = torch.load(Path(outdir) / f'{name}.pt').cpu()
+   model.load_state_dict(state)
+
+   return model, metadata 
+
+def split_config(config, train_keys):
+    '''
+    splits parameters from config file into model-architecture specific and training-specific parameters.
+    
+    Parameters
+    ---
+    config: dict
+        dictionary of hyperparameters for a given model architecture
+    train_keys: dict
+        Any key that is training-specific, e.g. lr or batch_size
+    '''
+    model_param = {key: value for key, value in config.items() if key not in train_keys}
+    train_param = {key: value for key, value in config.items() if key in train_keys}
+
+    return model_param, train_param 
+
+def plot_history(history, path):
+   '''
+   Plot and save train and validation loss over epochs
+   '''
+   train_loss, val_loss = zip(*history)
+   plt.figure(figsize=(5, 3.5))
+   plt.plot(train_loss, label='train')
+   plt.plot(val_loss, label='val')
+   plt.xlabel('epoch')
+   plt.ylabel('loss')
+   plt.legend()
+   plt.tight_layout()
+   plt.savefig(path, dpi=150)
+   plt.close()
+
+def train_new_label(split_dir, train_ds, val_ds, random_seed, metadata, outdir, label_name, loss_fn, optimizer='Adam', patience=10, min_delta=0.05, max_epochs=200, DEVICE=None):
+   '''
+   Series of methods for training a new label.
+   This method loads previously tuned model parameters, and trains a model with those parameters on a new dataset/label/feature.
+   This method saves the trained model (.pt), training metadata (.json), and a plot of train/val loss (.png).
+   
+   Parameters
+   ---
+   split_dir: str
+      Location where the train/val splits are located 
+   train_ds: Dataset
+      training Dataset object
+   val_ds: Dataset
+      validation Dataset object
+   random_seed: int
+      A random seed for determining training data shuffling
+   metadata: dict
+      Metadata from a previously trained or tuned model 
+   outdir: str
+      Location to save trained model
+   label_name: str
+      Name of label (e.g. hbond_wn_23)
+   loss_fn: nn.loss 
+      Torch nn loss function, e.g. MSELoss()
+   optimizer: str
+      Type of optimizer. Must be a valid Torch optimizer. Default is "Adam"
+   patience: int
+      Number of non-improving epochs during training
+   min_delta: float
+      Minimum change to count as improvement. A min_delta of 0 will count any decrease in loss as an improvement. Default=0.05.
+   max_epochs: int
+      Max number of training epochs
+   DEVICE: str
+      Directs torch to the hardware component to store tensor data and perform linear algebra. E.g. 'cuda' or 'cpu'      
+
+   Returns
+   ---
+   new_metadata: dict
+      Information related to model architecture, training, data splits, and computational resources. 
+   Saves the trained model to outdir. 
+   Saves train/validation loss plots to outdir. 
+
+   '''
+   DEVICE = DEVICE or ("cuda" if torch.cuda.is_available() else "cpu")
+
+   lr = metadata['train_hp']['lr']
+   batch_size = metadata['train_hp']['batch_size']
+
+   outdir = Path(outdir)
+   outdir.mkdir(parents=True, exist_ok=True)
+
+   model = build_CNN(metadata['model_hp'], in_channels=metadata['in_channels'], seq_len=metadata['seq_len'])
+   #create filename for save_path for train() 
+   best_path = outdir / f'{label_name}_best_tmp.pt'
+   history = train(train_ds, val_ds, batch_size, model, loss_fn, lr, max_epochs, save_path=str(best_path), optimizer=optimizer, patience=patience, min_delta=min_delta, DEVICE=DEVICE) #model will keep training, but train returns weights at best epoch
+   print(f'History: {history}')
+   
+   model.load_state_dict(torch.load(best_path, map_location=DEVICE)) #update model weights to reflect the best epoch 
+   os.remove(best_path) #can get rid of this file now that the model weights are updated 
+
+   val_data = [v for _, v in history] #history returns list of tuples: (train, val)
+   best_epoch = int(np.argmin(val_data)) + 1 
+
+   new_metadata = {
+      'status': 'trained',
+      'label': label_name, 
+      #architecture
+      'tuned_model': metadata['file_location'],
+      'model_hp': metadata['model_hp'],
+      'in_channels': metadata['in_channels'],
+      'seq_len': metadata['seq_len'],
+      'featurizer': metadata['featurizer'],
+      'optimizer': optimizer, 
+      #training info
+      'train_hp': metadata['train_hp'],
+      'loss_fn': type(loss_fn).__name__, #return str
+      'patience': patience,
+      'min_delta': min_delta, 
+      'max_epochs': max_epochs,
+      'epochs_run': len(history),
+      'best_epoch': best_epoch, 
+      'best_val_loss': float(min(val_data)), 
+      'history': history, 
+      #data info
+      'n_train': len(train_ds),
+      'n_val': len(val_ds), 
+      'split_location': split_dir, 
+      #other info
+      'device': str(DEVICE),
+      'torch_version': torch.__version__,
+   }
+
+   save_model(model, outdir, label_name, new_metadata)
+   plot_history(history, outdir / f'{label_name}_loss.png')
+   return new_metadata 
+   
+'''
+   save_model(model, outdir, label)
 
 
+
+model = def build_CNN(config, in_channels, seq_len):
+history = def train(train_ds, val_ds, batch_size, model, loss_fn, lr, epochs, save_path: str, patience=None, min_delta=None, DEVICE=None): #TODO: min_delta...should be adjusted per feature? Depending on label? 
+def save_model(model, outdir, name, metadata): 
+val_loss = def eval_model(dataloader, model, loss_fn, DEVICE):
+test_loss = def eval_model(dataloader, model, loss_fn, DEVICE):
+def plot_history(history, path):
+'''
 
 '''
 build_model
