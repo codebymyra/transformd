@@ -1,13 +1,14 @@
 """Repository for TransforMD, a pipeline for integrating molecular dynamics simulations and machine learning."""
 
 from . import main
-from . import configure
+from transformd.infrastructure import configure
+from transformd.infrastructure import batchsystem
 from . import database
 from . import factory
 from . import features
 from . import featurizer 
 from . import mdengine
-from . import transformd
+#from . import transformd_main
 
 # Add imports here
 #from ._version import __version__
