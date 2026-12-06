@@ -21,7 +21,7 @@ import re
 import json
 import matplotlib.pyplot as plt
 from transformd.models import sequence_featurizer
-from transformd import factory
+from transformd.infrastructure import factory
 #from . import sequence_featurizer #need to do this for test package. How to do relative file paths? 
 
 # New: imports for Ray Tune
