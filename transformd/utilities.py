@@ -112,7 +112,7 @@ def load_or_create_log_for_traj(log_dir: str):
     with open(path, 'rb') as f:
         return pickle.load(f)
 
-def get_features_for_traj(traj_file: str, log_dict: dict):
+def get_features_for_traj(traj_file: str, log_dict: dict, feature_list=None):
     '''
     Opens a log file to check whether a trajectory has been processed and if so, which features remain to be calculated.
     Currently, the log file is a pickled dictionary containing {trajectory file: [list of features]}
@@ -130,7 +130,7 @@ def get_features_for_traj(traj_file: str, log_dict: dict):
        If all features have been calculated, an empty list is returned.
     '''
     #get updated list of features
-    feature_list = list(features.FEATURES.keys())
+    feature_list = feature_list if feature_list else list(features.FEATURES.keys())
 
     #search for traj_file
     if traj_file not in log_dict.keys():
