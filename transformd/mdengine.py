@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 
 import mdtraj as md
+import netCDF4
 
 class MDEngine(ABC):
     '''
@@ -62,7 +63,7 @@ class AdaptAmber(MDEngine):
     Adapter class for Amber MDEngine.
     '''
 
-    def load_trajectory(self, working_dir: str, traj_file: str, top_file: str, stride=1, mask='protein'):
+    def load_trajectory(self, working_dir: str, traj_file: str, top_file: str, expected_frames: int, stride=1, mask='protein'):
         '''
         Returns loaded trajectory.
 
@@ -74,6 +75,8 @@ class AdaptAmber(MDEngine):
             Name of trajectory filepath.
         top_file: str
             Name of topology filepath.
+        expected_frames: int
+            Expected number of frames in the original trajectory before loading. 
         stride: int
             Load every nth frame depending on user input settings.
         mask: str
@@ -101,16 +104,27 @@ class AdaptAmber(MDEngine):
             except Exception as e:
                 print(f'Amber topology {top_path} could not be loaded:{e}')
                 return None
-            try:
-                traj = md.load(traj_path, top=top, stride=stride)
-            except Exception as e:
-                print(f'Amber trajectory {traj_path} could not be loaded: {e}. Trying NetCDF-specific loader.')
+            #check netCDF file for whether the number of frames is correct (traj has run to completion)
+            try: 
+                traj_cdf = netCDF4.Dataset(traj_path)
+                frames = traj_cdf.dimensions['frame'].size
+                if frames == expected_frames:
+                    try:
+                        traj = md.load(traj_path, top=top, stride=stride)
+                    except Exception as e:
+                        print(f'Amber trajectory {traj_path} could not be loaded: {e}. Trying NetCDF-specific loader.')
 
-                try:
-                    traj = md.load_netcdf(traj_path, top=top, stride=stride)
-                except Exception as e:
-                    print(f'Amber trajectory {traj_path} could not be loaded: {e}. Skipping.')
+                        try:
+                            traj = md.load_netcdf(traj_path, top=top, stride=stride)
+                        except Exception as e:
+                            print(f'Amber trajectory {traj_path} could not be loaded: {e}. Skipping.')
+                            return None
+                else:
+                    print(f'Expected {expected_frames} frames, but {traj_file} had {frames}. Skipping.')
                     return None
+            except Exception as e:
+                print(f'{traj_file} is not readable by netCDF4.')
+                return None
 
         atom_sele = traj.topology.select(mask)
         sele_traj = traj.atom_slice(atom_sele)
