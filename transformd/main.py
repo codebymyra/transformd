@@ -6,7 +6,7 @@ Will plug into isEE.
 This script handles featurization of MD trajectories for preparation for ML.
 '''
 from transformd import utilities
-from transformd import factory
+from transformd.infrastructure import factory
 from transformd import database
 from transformd import featurizer
 from transformd import features
@@ -38,12 +38,12 @@ def main(settings):
         #calculate features as needed
         for top, traj in traj_list:
             #print(f'Loading {top} and {traj}')
-            features_to_run = utilities.get_features_for_traj(traj, traj_log) #list
+            features_to_run = utilities.get_features_for_traj(traj, traj_log, settings.features) #list
             if features_to_run == []:
                 print(f'No features found for {traj}. Likely, they have already been calculated.')
                 continue
             print(f'Running the following features for {traj}: {features_to_run}', flush=True)
-            loaded = mdengine.load_trajectory(isee_working_dir, traj, top, stride=settings.stride, mask=settings.mask)
+            loaded = mdengine.load_trajectory(isee_working_dir, traj, top, expected_frames=settings.expected_frames, stride=settings.stride, mask=settings.mask)
             if loaded is None:
                 print(f'Skipping {traj} and {top}')
                 continue
