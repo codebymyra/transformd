@@ -4,7 +4,7 @@ from . import main
 from transformd.infrastructure import configure
 from transformd.infrastructure import batchsystem
 from . import database
-from . import factory
+from .infrastructure import factory
 from . import features
 from . import featurizer 
 from . import mdengine
