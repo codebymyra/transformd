@@ -89,8 +89,43 @@ class Physicochemical(SequenceFeaturizer):
 #print(transform.__call__(seq))
 #print(transform.__call__(seq).shape)
 #print(transform.feature_dim)
-'''
+
 class ESM2(SequenceFeaturizer):
+    '''
+    Uses pretrained sequence embeddings from ESM2.
+    '''
+
+    def __init__(self, seq_len: int, model_name: str ):
+        self.seq_len = seq_len
+        #get embeddings based on amino acid 
+
+    @property
+    def feature_dim(self):
+        pass
+
+    def __call__(self, seq:str):
+        pass
+
+class ESMC(SequenceFeaturizer):
+    '''
+    Uses pretrained sequence embeddings from ESMC.
+    '''
+
+    def __init__(self, seq_len: int, model_name: str ):
+        self.seq_len = seq_len
+
+    @property
+    def feature_dim(self):
+        pass
+
+    def __call__(self, seq:str):
+        pass
+
+class ESMFold(SequenceFeaturizer):
+    '''
+    Use ESMFold embedding to represent sequence.
+    '''
+
     def __init__(self, seq_len: int):
         self.seq_len = seq_len
         #todo: add embedding?
@@ -103,7 +138,25 @@ class ESM2(SequenceFeaturizer):
     def __call__(self, seq: str):
         # todo
         pass
-'''
+
+class prosst(SequenceFeaturizer):
+    '''
+    '''
+
+    def __init__(self, seq_len: int):
+        pass
+    
+    @property
+    def feature_dim(self):
+        # todo
+        pass
+
+    def __call__(self, seq: str):
+        # todo
+        pass
+
+    
+
     
 
          

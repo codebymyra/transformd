@@ -23,7 +23,7 @@ plot_predictions
 from transformd.models import sequence_featurizer, cnn
 import torch
 import torch.nn as nn 
-from transformd import factory 
+from transformd.infrastructure import factory 
 from ray import tune
 import matplotlib.pyplot as plt
 import os
@@ -64,6 +64,7 @@ tuning_dir = '/jumbo/burginlab/myra/09_transformer/flip2_isEE/nucb/5omt/6.ml-tes
 data_path = '/jumbo/burginlab/myra/transformd/transformd/data' #location of feature data 
 model_tuned = 'best_tuned' #name of the best tuned model parameters 
 metric, objective = 'val_loss', 'min'
+train_label = 'hbond_bh_59'
 
 
 loss = nn.MSELoss()
@@ -152,7 +153,6 @@ if not (Path(outdir) / f'{model_tuned}.pt').is_file():
 
 #======post-tuning feature training=====#
 #TODO: this training part needs to be executed one per slurm job. So, there needs to be somewhere else with a loop that gets all the feature data files, and executes this training function on each file. How to pass in the label? Probably in the main loop.
-train_label = 'hbond_bh_59'
 if(Path(outdir) / {train_label}.pkl).file_exists():
     print(f'This model has already been trained.')
 else:

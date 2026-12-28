@@ -307,7 +307,7 @@ def train_one_epoch(dataloader, model, optimizer, loss_fn, DEVICE):
 
    return total_loss / n # average loss per sample in a single epoch
 
-@torch.no_grad #disable gradient/weight updating 
+@torch.no_grad() #disable gradient/weight updating 
 def eval_model(dataloader, model, loss_fn, DEVICE):
    '''
    Evaluation method. No weights are updated here. 
@@ -378,7 +378,6 @@ def train(train_ds, val_ds, batch_size, model, loss_fn, lr, epochs, save_path: s
 
    history = [] #keep track of training history 
    best_val = float("inf") #infinity to start with loss 
-   #TODO: how to implement early stopping? 
    early_stopper = EarlyStopper(patience, min_delta) if patience is not None else None 
    for epoch in range(epochs):
       print('Train loader:', type(train_loader))
